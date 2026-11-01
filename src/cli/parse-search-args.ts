@@ -1,4 +1,5 @@
 import type { SearchOptions } from "../core/search/search-memory.js";
+import { SEARCH_MODES, type SearchMode } from "../core/search/semantic.js";
 import type { ListSessionsOptions } from "../core/retrieval/list-sessions.js";
 
 /** String-valued search filters that map 1:1 from `--flag value` to SearchOptions. */
@@ -28,6 +29,8 @@ export interface ParsedSearchArgs {
   opts: SearchOptions;
   /** When true, rank by recency-blended relevance (findRelevant) instead of pure bm25. */
   relevant: boolean;
+  /** Explicit --mode keyword|semantic|hybrid; undefined lets search pick (hybrid when vectors exist). */
+  mode: SearchMode | undefined;
   json: boolean;
 }
 
@@ -47,6 +50,7 @@ export function parseSearchArgs(rest: string[]): ParsedSearchArgs {
   let query: string | undefined;
   let json = false;
   let relevant = false;
+  let mode: SearchMode | undefined;
 
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
@@ -62,6 +66,13 @@ export function parseSearchArgs(rest: string[]): ParsedSearchArgs {
     if (arg.startsWith("--")) {
       const name = arg.slice(2);
       const value = rest[i + 1];
+      if (name === "mode") {
+        if (isValueToken(value)) {
+          if ((SEARCH_MODES as readonly string[]).includes(value)) mode = value as SearchMode;
+          i++;
+        }
+        continue;
+      }
       if (name === "limit") {
         if (isValueToken(value)) {
           const n = Number(value);
@@ -85,7 +96,7 @@ export function parseSearchArgs(rest: string[]): ParsedSearchArgs {
     if (query === undefined) query = arg;
   }
 
-  return { query, opts, relevant, json };
+  return { query, opts, relevant, mode, json };
 }
 
 /** Parse `lore sessions` argv into ListSessionsOptions and the --json toggle. */

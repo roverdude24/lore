@@ -41,7 +41,7 @@ export interface SearchOptions {
 
 const DEFAULT_LIMIT = 20;
 
-interface HitRow {
+export interface HitRow {
   message_id: string;
   session_id: string;
   source_file_id: string;
@@ -58,18 +58,16 @@ interface HitRow {
 }
 
 /**
- * Keyword search over message text, ranked by FTS5 bm25 (lower is better; we
- * negate so a higher `score` is a better match). Query operator characters are
- * sanitized so they never throw. Returns full provenance for every hit.
+ * SQL predicates for every dimension filter, over `messages m` joined to
+ * `source_files sf`. Shared by keyword and semantic search so both honor the
+ * exact same filter semantics.
  */
-export function searchMemory(db: Store, query: string, opts: SearchOptions = {}): SearchHit[] {
-  const sanitized = sanitizeFtsQuery(query);
-  if (!sanitized) return [];
-  const limit = clampLimit(opts.limit, DEFAULT_LIMIT, MAX_RESULTS);
-
-  const where: string[] = ["messages_fts MATCH ?"];
-  const params: (string | number)[] = [sanitized];
-
+export function filterClauses(opts: SearchOptions): {
+  where: string[];
+  params: (string | number)[];
+} {
+  const where: string[] = [];
+  const params: (string | number)[] = [];
   const eqFilters: [keyof SearchOptions, string][] = [
     ["project", "m.project"],
     ["branch", "m.branch"],
@@ -104,7 +102,21 @@ export function searchMemory(db: Store, query: string, opts: SearchOptions = {})
     );
     params.push(opts.tool);
   }
-  params.push(limit);
+  return { where, params };
+}
+
+/**
+ * Keyword search over message text, ranked by FTS5 bm25 (lower is better; we
+ * negate so a higher `score` is a better match). Query operator characters are
+ * sanitized so they never throw. Returns full provenance for every hit.
+ */
+export function searchMemory(db: Store, query: string, opts: SearchOptions = {}): SearchHit[] {
+  const sanitized = sanitizeFtsQuery(query);
+  if (!sanitized) return [];
+  const limit = clampLimit(opts.limit, DEFAULT_LIMIT, MAX_RESULTS);
+  const filters = filterClauses(opts);
+  const where = ["messages_fts MATCH ?", ...filters.where];
+  const params = [sanitized, ...filters.params, limit];
 
   const rows = db
     .prepare(
@@ -120,7 +132,11 @@ export function searchMemory(db: Store, query: string, opts: SearchOptions = {})
     )
     .all(...params) as HitRow[];
 
-  return rows.map((r) => ({
+  return rows.map(toHit);
+}
+
+export function toHit(r: HitRow): SearchHit {
+  return {
     messageId: r.message_id,
     sessionId: r.session_id,
     sourceFileId: r.source_file_id,
@@ -134,5 +150,5 @@ export function searchMemory(db: Store, query: string, opts: SearchOptions = {})
     text: r.text,
     textTruncated: r.text_truncated === 1,
     score: r.score,
-  }));
+  };
 }

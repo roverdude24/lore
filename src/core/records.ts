@@ -7,7 +7,14 @@ import { z } from "zod";
  * Zod-validating them at the boundary, so the core never sees source quirks.
  */
 
-export const SOURCES = ["claude-code", "codex", "openclaw", "cursor", "hermes", "antigravity"] as const;
+export const SOURCES = [
+  "claude-code",
+  "codex",
+  "openclaw",
+  "cursor",
+  "hermes",
+  "antigravity",
+] as const;
 export const sourceSchema = z.string().min(1);
 export type Source = z.infer<typeof sourceSchema>;
 

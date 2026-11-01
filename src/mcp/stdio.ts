@@ -3,6 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { createLoreServer } from "./server.js";
 import { openStore, openStoreReadonly } from "../core/store/open-store.js";
 import { resolveDbPath } from "../core/db-path.js";
+import { loadEmbedder, type Embedder } from "../core/search/semantic.js";
 import { logger } from "../core/logger.js";
 import {
   missingStoreStatus,
@@ -17,7 +18,14 @@ import {
  */
 export async function startStdioServer(): Promise<void> {
   const dbPath = resolveDbPath();
+  // Loaded on the first semantic/hybrid search and kept for the server's lifetime.
+  let embedder: Promise<Embedder> | undefined;
   const server = createLoreServer({
+    getEmbedder: () =>
+      (embedder ??= loadEmbedder(dbPath).catch((err: unknown) => {
+        embedder = undefined;
+        throw err;
+      })),
     withReadStore: (read) => {
       const db = openStoreReadonly(dbPath);
       try {

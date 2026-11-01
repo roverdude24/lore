@@ -20,8 +20,9 @@ import type { Tombstone } from "../core/store/tombstones.js";
  * Human mode leads each hit with its `messageId` because that is the key an
  * agent needs to pull the full text back via `get_message`.
  */
-export function renderSearchResults(hits: SearchHit[], json: boolean): string {
-  if (json) return JSON.stringify({ count: hits.length, hits }, null, 2) + "\n";
+export function renderSearchResults(hits: SearchHit[], json: boolean, mode?: string): string {
+  if (json)
+    return JSON.stringify({ count: hits.length, ...(mode ? { mode } : {}), hits }, null, 2) + "\n";
   if (hits.length === 0) return "No matches.\n";
   return hits.map((h, i) => renderHit(h, i + 1)).join("\n") + "\n";
 }

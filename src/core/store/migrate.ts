@@ -5,7 +5,7 @@ import { contentHash } from "./content-hash.js";
  * The schema version this build of lore expects. A fresh store created by
  * `initSchema` is at version 1. Bump this whenever you append a migration step.
  */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export class StoreSchemaTooNewError extends Error {
   constructor(
@@ -79,6 +79,29 @@ const MIGRATIONS: { to: number; up: (db: DatabaseType.Database) => void }[] = [
       narrowMessageUpdateTrigger(db);
       backfillContentHash(db);
     },
+  },
+  {
+    // Semantic search: one embedding per user/assistant message, written by
+    // `lore embed`. Triggers drop a vector whenever its message is deleted
+    // (forget/exclude/re-index) or its text actually changes (upserts rewrite
+    // `text` on every re-index, hence the WHEN guard), so stale or forgotten
+    // content never stays reachable by meaning.
+    to: 6,
+    up: (db) =>
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS message_vectors (
+          message_id TEXT PRIMARY KEY,
+          model      TEXT NOT NULL,
+          embedding  BLOB NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS messages_vec_ad AFTER DELETE ON messages BEGIN
+          DELETE FROM message_vectors WHERE message_id = old.message_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS messages_vec_au AFTER UPDATE OF text ON messages
+        WHEN old.text IS NOT new.text BEGIN
+          DELETE FROM message_vectors WHERE message_id = old.message_id;
+        END;
+      `),
   },
 ];
 

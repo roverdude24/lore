@@ -51,8 +51,10 @@
     "package:smoke": "npm run build && node scripts/validate-package-smoke.mjs"
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
     "@modelcontextprotocol/sdk": "^1.12.0",
     "better-sqlite3": "^12.11.1",
+    "sqlite-vec": "^0.1.9",
     "zod": "^3.25.0"
   },
   "devDependencies": {

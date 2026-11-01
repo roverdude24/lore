@@ -19,6 +19,13 @@ import {
 import { renderRegistrationGuide } from "../setup/registration-guide.js";
 import { searchMemory } from "../core/search/search-memory.js";
 import { findRelevant } from "../core/search/find-relevant.js";
+import {
+  embedPending,
+  hasVectors,
+  loadEmbedder,
+  planSearch,
+  runSearch,
+} from "../core/search/semantic.js";
 import { listSessions } from "../core/retrieval/list-sessions.js";
 import { getMessage } from "../core/retrieval/get-message.js";
 import { getContext } from "../core/retrieval/get-context.js";
@@ -95,11 +102,18 @@ Usage:
   lore status [filters] [--json]
                                      Read-only store health/status. Filters:
                                      --source --project --since --until
-  lore search <query> [filters] [--relevant] [--json]
-                                     Keyword search the store WITHOUT the MCP server.
-                                     Filters: --project --branch --session --source --agent
-                                     --skill --tool --role --model --since --until --limit
-                                     --relevant blends keyword strength with recency.
+  lore search <query> [filters] [--mode keyword|semantic|hybrid] [--relevant] [--json]
+                                     Search the store WITHOUT the MCP server. Default mode is
+                                     hybrid (keyword + meaning, fused) once \`lore embed\` has
+                                     run, else keyword. Filters: --project --branch --session
+                                     --source --agent --skill --tool --role --model --since
+                                     --until --limit. --relevant blends keyword strength with
+                                     recency (keyword only).
+  lore embed [--limit N]           Embed user/assistant messages that lack a vector
+                                     (newest first) for semantic/hybrid search. Incremental;
+                                     run after indexing. Model: LORE_EMBED_MODEL
+                                     (default Xenova/multilingual-e5-small, cached in
+                                     <store dir>/models).
   lore sessions [filters] [--json]
                                      List session rollups (newest first). Filters:
                                      --project --source --since --until --limit
@@ -163,6 +177,7 @@ Common workflows:
 
 Env:
   LORE_DB        Path to the SQLite store (default: ~/.lore/lore.db)
+  LORE_EMBED_MODEL  Embedding model for semantic search (default Xenova/multilingual-e5-small)
   LORE_LOG_LEVEL debug|info|warn|error (default: info)
 `;
 
@@ -398,7 +413,7 @@ export async function runCli(argv: string[]): Promise<number> {
       return 0;
     }
     case "search": {
-      const { query, opts, relevant, json } = parseSearchArgs(rest);
+      const { query, opts, relevant, mode, json } = parseSearchArgs(rest);
       if (!query) {
         process.stderr.write("error: `lore search` requires a <query>\n\n" + USAGE);
         return 1;
@@ -408,16 +423,62 @@ export async function runCli(argv: string[]): Promise<number> {
         missingStore(dbPath);
         return 1;
       }
-      const result = withReadonlyStore(dbPath, (db) => {
+      let db: Store;
+      try {
+        db = openStoreReadonly(dbPath);
+      } catch {
+        unreadableStore(dbPath);
+        return 1;
+      }
+      try {
         // `--relevant` blends keyword strength with recency (findRelevant); it is a
         // deliberate superset of MCP's find_relevant — it honors every search
         // filter, including --session, which the MCP tool omits.
-        const raw = relevant ? findRelevant(db, query, opts) : searchMemory(db, query, opts);
-        const hits = raw.map((hit) => ({ ...hit, text: elide(hit.text, hit.messageId) }));
-        return renderSearchResults(hits, json);
-      });
-      if (!result.ok) return 1;
-      process.stdout.write(result.value);
+        const result = relevant
+          ? { mode: undefined, hits: findRelevant(db, query, opts) }
+          : runSearch(
+              db,
+              query,
+              opts,
+              await planSearch(
+                query,
+                mode,
+                (model) => hasVectors(db, model),
+                () => loadEmbedder(dbPath),
+              ),
+            );
+        const hits = result.hits.map((hit) => ({ ...hit, text: elide(hit.text, hit.messageId) }));
+        process.stdout.write(renderSearchResults(hits, json, result.mode));
+        return 0;
+      } catch {
+        unreadableStore(dbPath);
+        return 1;
+      } finally {
+        db.close();
+      }
+    }
+    case "embed": {
+      const limitIdx = rest.indexOf("--limit");
+      const limit = limitIdx >= 0 ? Number(rest[limitIdx + 1]) : undefined;
+      if (limit !== undefined && !(Number.isInteger(limit) && limit > 0)) {
+        process.stderr.write("error: --limit must be a positive integer\n");
+        return 1;
+      }
+      const dbPath = resolveDbPath();
+      const db = openStoreForWrite(dbPath);
+      if (!db) return 1;
+      try {
+        const embedder = await loadEmbedder(dbPath);
+        const embedded = await embedPending(db, embedder, {
+          limit,
+          onProgress: (n) => {
+            if (n % 2000 < 32) process.stderr.write(`embedded ${n}\n`);
+          },
+        });
+        process.stdout.write(`Embedded ${embedded} messages (${embedder.model}).\n`);
+      } finally {
+        db.close();
+      }
       return 0;
     }
     case "status": {

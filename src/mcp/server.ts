@@ -2,7 +2,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { Store } from "../core/store/open-store.js";
 import { getSchemaVersion, SCHEMA_VERSION, StoreSchemaTooNewError } from "../core/store/migrate.js";
-import { searchMemory } from "../core/search/search-memory.js";
+import {
+  hasVectors,
+  planSearch,
+  runSearch,
+  SEARCH_MODES,
+  type Embedder,
+} from "../core/search/semantic.js";
 import { findRelevant } from "../core/search/find-relevant.js";
 import { getMessage } from "../core/retrieval/get-message.js";
 import { getContext } from "../core/retrieval/get-context.js";
@@ -26,6 +32,8 @@ export interface McpStoreAccess {
   withReadStore<T>(read: (db: Store) => T): T;
   withWriteStore<T>(write: (db: Store) => T): T;
   readStatus?: (options: LoreStatusOptions) => LoreStatusEnvelope;
+  /** Lazily loads the embedder for semantic/hybrid search; absent means keyword only. */
+  getEmbedder?: () => Promise<Embedder>;
 }
 
 function jsonContent(payload: unknown): { content: { type: "text"; text: string }[] } {
@@ -56,8 +64,12 @@ function writeError(err: unknown): { error: string; detail?: string } {
  * Build the lore MCP server over an open store. Kept transport-agnostic so it
  * can be wired to stdio in production and to an in-memory transport in tests.
  */
-export function createLoreServer(access: Store | McpStoreAccess): McpServer {
+export function createLoreServer(
+  access: Store | McpStoreAccess,
+  getEmbedder?: () => Promise<Embedder>,
+): McpServer {
   const stores = "withReadStore" in access ? access : accessFromStore(access);
+  const embedder = getEmbedder ?? stores.getEmbedder;
   const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
 
   server.registerTool(
@@ -84,7 +96,9 @@ export function createLoreServer(access: Store | McpStoreAccess): McpServer {
     "search_memory",
     {
       description:
-        "Keyword search across all indexed agent session transcripts, ranked by relevance (bm25). " +
+        "Search across all indexed agent session transcripts. Default mode is hybrid: keyword (bm25) " +
+        "plus meaning (multilingual embeddings) fused, so paraphrases and Vietnamese/English " +
+        "cross-language matches surface; falls back to keyword when no vectors exist. " +
         "Returns matching messages with full provenance (message_id, session_id, timestamp, project, branch, model). " +
         "Long text is elided; fetch the full message with get_message(full=true).",
       inputSchema: {
@@ -107,6 +121,12 @@ export function createLoreServer(access: Store | McpStoreAccess): McpServer {
         since: z.string().optional().describe("Inclusive ISO-8601 lower bound on timestamp."),
         until: z.string().optional().describe("Inclusive ISO-8601 upper bound on timestamp."),
         limit: z.number().int().positive().optional().describe("Max results (default 20)."),
+        mode: z
+          .enum(SEARCH_MODES as [string, ...string[]])
+          .optional()
+          .describe(
+            "keyword (exact terms), semantic (meaning only), or hybrid (both, default when vectors exist).",
+          ),
       },
     },
     async ({
@@ -123,26 +143,32 @@ export function createLoreServer(access: Store | McpStoreAccess): McpServer {
       since,
       until,
       limit,
+      mode,
     }) => {
-      const hits = stores
-        .withReadStore((db) =>
-          searchMemory(db, query, {
-            project,
-            branch,
-            session,
-            source,
-            agent,
-            skill,
-            tool,
-            role,
-            model,
-            since,
-            until,
-            limit: limit ?? MAX_RESULTS_IN_RESPONSE,
-          }),
-        )
-        .map((hit) => ({ ...hit, text: elide(hit.text, hit.messageId) }));
-      return jsonContent({ count: hits.length, hits });
+      const opts = {
+        project,
+        branch,
+        session,
+        source,
+        agent,
+        skill,
+        tool,
+        role,
+        model,
+        since,
+        until,
+        limit: limit ?? MAX_RESULTS_IN_RESPONSE,
+      };
+      const requested = mode as (typeof SEARCH_MODES)[number] | undefined;
+      const plan = await planSearch(
+        query,
+        embedder ? requested : "keyword",
+        (model) => stores.withReadStore((db) => hasVectors(db, model)),
+        () => embedder!(),
+      );
+      const result = stores.withReadStore((db) => runSearch(db, query, opts, plan));
+      const hits = result.hits.map((hit) => ({ ...hit, text: elide(hit.text, hit.messageId) }));
+      return jsonContent({ count: hits.length, mode: result.mode, hits });
     },
   );
 
