@@ -4,6 +4,7 @@ import { codexAdapter } from "./codex/adapter.js";
 import { openclawAdapter } from "./openclaw/adapter.js";
 import { cursorAdapter } from "./cursor/adapter.js";
 import { hermesAdapter } from "./hermes/adapter.js";
+import { antigravityAdapter } from "./antigravity/adapter.js";
 
 /**
  * The adapter registry maps a source name to the adapter that ingests it. It is
@@ -33,6 +34,7 @@ const builtins = makeRegistry([
   openclawAdapter,
   cursorAdapter,
   hermesAdapter,
+  antigravityAdapter,
 ]);
 
 export function getAdapter(source: string): SourceAdapter | undefined {
