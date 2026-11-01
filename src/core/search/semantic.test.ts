@@ -68,12 +68,23 @@ async function seeded(): Promise<Store> {
     msg("m-tool", "car tool output that should never be embedded", { role: "system" }),
   );
   upsertMessage(db, msg("m-short", "ok thanks"));
+  upsertMessage(
+    db,
+    msg("m-skill", "<skill>automobile vehicle reference body for the agent</skill>"),
+  );
+  upsertMessage(
+    db,
+    msg(
+      "m-review",
+      "The following is the Codex agent history whose request you are assessing: automobile vehicle",
+    ),
+  );
   await embedPending(db, fakeEmbedder);
   return db;
 }
 
 describe("semantic search", () => {
-  it("embeds only substantive user/assistant messages, incrementally", async () => {
+  it("embeds only authored user/assistant content, incrementally", async () => {
     const db = await seeded();
     expect(vectorIds(db)).toEqual(["m-auto", "m-car", "m-rain"]);
     expect(await embedPending(db, fakeEmbedder)).toBe(0);
@@ -106,6 +117,24 @@ describe("semantic search", () => {
     expect(hybrid.mode).toBe("hybrid");
     // Found by both rankings → first; meaning-only match still surfaces; unrelated ranks last.
     expect(hybrid.hits.map((h) => h.messageId)).toEqual(["m-car", "m-auto", "m-rain"]);
+  });
+
+  it("keeps harness boilerplate out of hybrid results while keyword mode still finds it", async () => {
+    const db = await seeded();
+    const plan = await planSearch(
+      "automobile",
+      "hybrid",
+      () => true,
+      async () => fakeEmbedder,
+      "fake-model",
+    );
+    const hybridIds = runSearch(db, "automobile", {}, plan).hits.map((h) => h.messageId);
+    const keywordIds = runSearch(db, "automobile", {}, { mode: "keyword" }).hits.map(
+      (h) => h.messageId,
+    );
+    expect(keywordIds).toContain("m-skill");
+    expect(hybridIds).not.toContain("m-skill");
+    expect(hybridIds[0]).toBe("m-auto");
   });
 
   it("falls back to keyword when the store has no vectors or the model fails to load", async () => {

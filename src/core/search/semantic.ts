@@ -2,7 +2,9 @@ import { dirname, join } from "node:path";
 import * as sqliteVec from "sqlite-vec";
 import type { Store } from "../store/open-store.js";
 import { clampLimit, MAX_RESULTS } from "../limits.js";
+import { canonicalContent } from "../store/content-hash.js";
 import {
+  AUTHORED_SQL,
   filterClauses,
   searchMemory,
   toHit,
@@ -66,11 +68,14 @@ export interface EmbedPendingOptions {
   onProgress?: (embedded: number) => void;
 }
 
+/** Authored user/assistant content; everything else stays reachable through keyword search. */
+const EMBEDDABLE = `m.role IN ('user', 'assistant') AND ${AUTHORED_SQL}`;
+
 /**
- * Embed every user/assistant message (>= 20 chars) that lacks a vector for the
- * embedder's model, newest first, so a partial run already covers recent work.
- * Tool output and system rows are skipped: they are noise for meaning search
- * and stay reachable through keyword search.
+ * Embed every embeddable message that lacks a vector for the embedder's model,
+ * newest first, so a partial run already covers recent work. The embedded text
+ * is the message with injected blocks stripped. Vectors for messages that no
+ * longer qualify are pruned so the criteria stay authoritative.
  */
 export async function embedPending(
   db: Store,
@@ -80,12 +85,16 @@ export async function embedPending(
   const batchSize = opts.batchSize ?? 32;
   const maxChars = opts.maxChars ?? 1200;
   const limit = opts.limit ?? Number.POSITIVE_INFINITY;
+  db.prepare(
+    `DELETE FROM message_vectors WHERE message_id IN (
+       SELECT v.message_id FROM message_vectors v JOIN messages m ON m.message_id = v.message_id
+        WHERE NOT (${EMBEDDABLE}))`,
+  ).run();
   const select = db.prepare(
-    `SELECT m.rowid AS rid, m.message_id, substr(m.text, 1, ?) AS text
+    `SELECT m.rowid AS rid, m.message_id, m.text
        FROM messages m
        LEFT JOIN message_vectors v ON v.message_id = m.message_id AND v.model = ?
-      WHERE v.message_id IS NULL AND m.rowid < ?
-        AND m.role IN ('user', 'assistant') AND length(trim(m.text)) >= 20
+      WHERE v.message_id IS NULL AND m.rowid < ? AND ${EMBEDDABLE}
       ORDER BY m.rowid DESC
       LIMIT ?`,
   );
@@ -100,12 +109,13 @@ export async function embedPending(
   let cursor = Number.MAX_SAFE_INTEGER;
   while (embedded < limit) {
     // Pull a window of 8 batches and embed it shortest-first: batches pad to their longest text.
-    const rows = select.all(
-      maxChars,
-      embedder.model,
-      cursor,
-      Math.min(batchSize * 8, limit - embedded),
-    ) as { rid: number; message_id: string; text: string }[];
+    const rows = (
+      select.all(embedder.model, cursor, Math.min(batchSize * 8, limit - embedded)) as {
+        rid: number;
+        message_id: string;
+        text: string;
+      }[]
+    ).map((row) => ({ ...row, text: canonicalContent(row.text).slice(0, maxChars) }));
     if (rows.length === 0) break;
     cursor = rows[rows.length - 1]!.rid;
     rows.sort((a, b) => a.text.length - b.text.length);
@@ -229,7 +239,8 @@ export function runSearch(
     return { mode: "semantic", hits: semanticSearch(db, plan.vector, plan.model, opts, limit) };
   }
   const pool = Math.min(Math.max(limit * 3, 50), MAX_RESULTS);
-  const keyword = searchMemory(db, query, { ...opts, limit: pool });
+  // Hybrid is recall-oriented: skill bodies and reminders match every query on keywords alone.
+  const keyword = searchMemory(db, query, { ...opts, limit: pool, authoredOnly: true });
   const semantic = semanticSearch(db, plan.vector, plan.model, opts, pool);
   return { mode: "hybrid", hits: fuseRankings([keyword, semantic], limit) };
 }

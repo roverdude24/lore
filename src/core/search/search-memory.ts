@@ -37,7 +37,18 @@ export interface SearchOptions {
   /** Inclusive upper bound on ISO-8601 timestamp. */
   until?: string;
   limit?: number;
+  /** Skip harness boilerplate (messages with no authored content, see content-hash). */
+  authoredOnly?: boolean;
 }
+
+/**
+ * Messages with authored content. `content_hash` is NULL when a message is only
+ * harness boilerplate (skill bodies, reminders, hook output) or under 40
+ * authored chars; Codex auto-review prompts embed a whole transcript and would
+ * match every query.
+ */
+export const AUTHORED_SQL = `(m.content_hash IS NOT NULL
+  AND m.text NOT LIKE 'The following is the Codex agent history%')`;
 
 const DEFAULT_LIMIT = 20;
 
@@ -102,6 +113,7 @@ export function filterClauses(opts: SearchOptions): {
     );
     params.push(opts.tool);
   }
+  if (opts.authoredOnly) where.push(AUTHORED_SQL);
   return { where, params };
 }
 
