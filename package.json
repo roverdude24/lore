@@ -1,6 +1,6 @@
 {
   "name": "@jordanhindo/lore",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "mcpName": "io.github.jordanhindo/lore",
   "description": "Lightweight MCP for infinite agent memory. Any agent, any session, anytime.",
   "type": "module",
@@ -9,7 +9,7 @@
   "homepage": "https://github.com/jordanhindo/lore#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/jordanhindo/lore.git"
+    "url": "git+https://github.com/roverdude24/lore.git"
   },
   "bugs": {
     "url": "https://github.com/jordanhindo/lore/issues"

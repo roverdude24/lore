@@ -1,5 +1,10 @@
 # 📖 Lore
 
+> **Fork of [jordanhindo/lore](https://github.com/jordanhindo/lore)** with:
+> hybrid **semantic search** (local multilingual embeddings, `lore embed`,
+> `--mode`), an **Antigravity** adapter, and better-sqlite3 12 for Node 26.
+> Install: `git clone https://github.com/roverdude24/lore && cd lore && npm ci && npm run build && npm install -g .`
+
 ### Shared, full-fidelity, session history for every AI agent you use.
 
 **Any Agent. Any Session. Any Turn. Anytime.**
@@ -168,14 +173,15 @@ lore index ~/.claude/projects --subagents  # include subagent transcripts
 lore index ~/.claude/projects --no-redact  # keep credentials verbatim (see Privacy)
 ```
 
-Other harnesses come in with `--source`. Codex, openclaw, Cursor, and Hermes are
-all built in:
+Other harnesses come in with `--source`. Codex, openclaw, Cursor, Hermes, and
+Antigravity are all built in:
 
 ```bash
 lore index ~/.codex/sessions --source codex
 lore index ~/.openclaw/sessions --source openclaw
 lore index ~/.cursor --source cursor     # reads Cursor's SQLite state store
 lore index ~/.hermes --source hermes     # reads Hermes's SQLite state store
+lore index ~/.gemini/antigravity/brain --source antigravity   # per-conversation transcript.jsonl
 ```
 
 Cursor and Hermes keep their history in a SQLite database rather than JSONL
@@ -208,6 +214,25 @@ write `~/.lore/lore.db` at the same time:
 ./scripts/lore-sync-once.sh codex
 ./scripts/lore-sync-once.sh claude-code
 ./scripts/lore-sync-once.sh hermes
+```
+
+### Semantic search
+
+`lore embed` gives every user/assistant message a local multilingual embedding
+(`Xenova/multilingual-e5-small`, ~120 MB, downloaded once into
+`~/.lore/models`; nothing leaves the machine). It is incremental, newest first,
+so run it after each index/sync. Once vectors exist, `lore search` and
+`search_memory` default to **hybrid** mode: bm25 keyword hits and
+nearest-meaning hits fused by reciprocal rank, so paraphrases and
+Vietnamese/English cross-language matches surface beside exact terms. Pick a
+mode with `--mode keyword|semantic|hybrid` (MCP: `mode`); the envelope's `mode`
+reports what actually ran (keyword when no vectors exist). Vectors are deleted
+with their message, so `forget`/`exclude` remove meaning-search reach too.
+
+```bash
+lore embed                                   # embed everything pending
+lore search "cắt shot theo khung đầu cuối"   # hybrid by default
+lore search "seedance" --mode keyword        # exact terms only
 ```
 
 ## 💻 Recall from the CLI, no server required
@@ -256,7 +281,7 @@ faithful stand-in for the server:
 
 | task | CLI | MCP tool | `--json` envelope |
 |------|-----|----------|-------------------|
-| keyword search | `lore search` | `search_memory` | `{ count, hits }` |
+| search (hybrid/keyword/semantic) | `lore search` | `search_memory` | `{ count, mode, hits }` |
 | recency-blended search | `lore search --relevant` | `find_relevant` | `{ count, hits }` |
 | one message | `lore get` | `get_message` | detail obj / `{ error, message_id }` |
 | neighbors | `lore context` | `get_context` | `{ messages }` |
@@ -334,7 +359,7 @@ verifies the packaged CLI help can run with dependencies present.
 | Tool            | What it does                                                           |
 | --------------- | --------------------------------------------------------------------- |
 | `status`        | Store health/freshness, schema version, source/project scoped counts. |
-| `search_memory` | Keyword search across every transcript, ranked by bm25, with filters. |
+| `search_memory` | Hybrid keyword + meaning search across every transcript (`mode` selects), with filters. |
 | `find_relevant` | Like `search_memory`, but blends relevance with recency.              |
 | `get_message`   | Fetch one message by id (`full=true` returns the un-elided text).     |
 | `get_context`   | The neighbor window around an anchor message.                         |
@@ -432,7 +457,7 @@ receives or executes code.
 ## 🧬 How it works under the hood
 
 - **One shared store, many harnesses.** Each harness writes into its own `source`
-  namespace (`claude-code`, `codex`, `openclaw`, `cursor`, `hermes`). Any MCP
+  namespace (`claude-code`, `codex`, `openclaw`, `cursor`, `hermes`, `antigravity`). Any MCP
   client can read everyone's history.
 - **Three IDs.** A `source_file_id` is a physical transcript file (the unit of
   ingestion and the resume watermark). A `session_id` is a logical session shared
@@ -449,6 +474,7 @@ receives or executes code.
 | Var                | Default               | Meaning                              |
 | ------------------ | --------------------- | ------------------------------------ |
 | `LORE_DB`        | `~/.lore/lore.db` | Store location.                      |
+| `LORE_EMBED_MODEL` | `Xenova/multilingual-e5-small` | Embedding model for `lore embed` / semantic search. |
 | `LORE_LOG_LEVEL` | `info`                | `debug` / `info` / `warn` / `error`. |
 
 ## 👷 Development
