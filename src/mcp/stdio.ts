@@ -21,6 +21,7 @@ export async function startStdioServer(): Promise<void> {
   // Loaded on the first semantic/hybrid search and kept for the server's lifetime.
   let embedder: Promise<Embedder> | undefined;
   const server = createLoreServer({
+    dbPath,
     getEmbedder: () =>
       (embedder ??= loadEmbedder(dbPath).catch((err: unknown) => {
         embedder = undefined;

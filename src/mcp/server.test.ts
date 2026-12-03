@@ -43,6 +43,7 @@ async function connectedClient(setup: (db: ReturnType<typeof openStore>) => void
 
 async function connectedFileClient(path: string): Promise<Client> {
   const server = createLoreServer({
+    dbPath: path,
     withReadStore: (read) => {
       const db = openStoreReadonly(path);
       try {
@@ -77,12 +78,14 @@ describe("lore MCP server", () => {
     const tools = await client.listTools();
     const names = tools.tools.map((t) => t.name).sort();
     expect(names).toEqual([
+      "describe_schema",
       "find_relevant",
       "get_context",
       "get_message",
       "get_session",
       "list_sessions",
       "push",
+      "query_sql",
       "search_memory",
       "status",
       "timeline",
@@ -441,5 +444,47 @@ describe("lore MCP server", () => {
       "m-boiler",
       "m-system",
     ]);
+  });
+
+  it("describe_schema and query_sql work over the MCP wire with tardigrade-style guidance", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lore-mcp-sql-"));
+    const path = join(dir, "lore.db");
+    try {
+      const db = openStore(path);
+      upsertMessage(
+        db,
+        msg({
+          messageId: "m-sql",
+          text: "Kiểm tra hệ thống đăng nhập qua công cụ query_sql an toàn.",
+        }),
+      );
+      db.close();
+
+      const client = await connectedFileClient(path);
+      const tools = await client.listTools();
+      const queryTool = tools.tools.find((t) => t.name === "query_sql");
+      expect(queryTool?.description).toContain("describe_schema");
+
+      const schemaRes = await client.callTool({ name: "describe_schema", arguments: {} });
+      const schema = JSON.parse(firstText(schemaRes as never)) as {
+        tables: { name: string }[];
+      };
+      expect(schema.tables.map((t) => t.name)).toContain("tool_calls_meta");
+
+      const sqlRes = await client.callTool({
+        name: "query_sql",
+        arguments: {
+          sql: 'SELECT message_id FROM messages_fts JOIN messages m ON m.rowid = messages_fts.rowid WHERE messages_fts MATCH \'"he" "thong"\'',
+        },
+      });
+      const payload = JSON.parse(firstText(sqlRes as never)) as {
+        ok: boolean;
+        rows: { message_id: string }[];
+      };
+      expect(payload.ok).toBe(true);
+      expect(payload.rows).toEqual([{ message_id: "m-sql" }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

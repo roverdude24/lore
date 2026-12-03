@@ -19,6 +19,8 @@ import { elide, SEARCH_SNIPPET_CHARS } from "../core/budget.js";
 import { redactSecrets } from "../core/redact.js";
 import { pushRecords } from "../core/ingest/push.js";
 import { readLoreStatus, type LoreStatusEnvelope, type LoreStatusOptions } from "../core/status.js";
+import { describeSchema } from "../core/sql/describe-schema.js";
+import { querySql } from "../core/sql/query-sql.js";
 import {
   messageRecordSchema,
   sourceFileRecordSchema,
@@ -30,6 +32,8 @@ const SERVER_VERSION = "0.1.0";
 const MAX_RESULTS_IN_RESPONSE = 20;
 
 export interface McpStoreAccess {
+  /** File path for isolated child-process SQL queries (`query_sql`). */
+  dbPath?: string;
   withReadStore<T>(read: (db: Store) => T): T;
   withWriteStore<T>(write: (db: Store) => T): T;
   readStatus?: (options: LoreStatusOptions) => LoreStatusEnvelope;
@@ -41,8 +45,18 @@ function jsonContent(payload: unknown): { content: { type: "text"; text: string 
   return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] };
 }
 
+function compactJsonContent(payload: unknown): { content: { type: "text"; text: string }[] } {
+  return { content: [{ type: "text", text: JSON.stringify(payload) }] };
+}
+
+function storeFilePath(db: Store): string | undefined {
+  const name = (db as Store & { name?: unknown }).name;
+  return typeof name === "string" && name.length > 0 && name !== ":memory:" ? name : undefined;
+}
+
 function accessFromStore(db: Store): McpStoreAccess {
   return {
+    dbPath: storeFilePath(db),
     withReadStore: (read) => read(db),
     withWriteStore: (write) => {
       const current = getSchemaVersion(db);
@@ -361,6 +375,47 @@ export function createLoreServer(
           text: elide(redactSecrets(hit.text).text, hit.messageId, SEARCH_SNIPPET_CHARS),
         }));
       return jsonContent({ count: hits.length, hits });
+    },
+  );
+
+  server.registerTool(
+    "describe_schema",
+    {
+      description:
+        "Discover the curated read-only SQLite tables, columns, indexes, row counts, and SQL recipes " +
+        "available to query_sql. Call describe_schema before constructing a query_sql query so table " +
+        "names, column names, indexed filters, and FTS5 syntax match the store. Exposes sessions, " +
+        "source_files, messages, messages_fts, and tool_calls_meta (metadata only); raw tool_calls " +
+        "input/result, api_keys, and vector tables are hidden.",
+      inputSchema: {},
+    },
+    async () => compactJsonContent(stores.withReadStore((db) => describeSchema(db))),
+  );
+
+  server.registerTool(
+    "query_sql",
+    {
+      description:
+        "Execute one read-only SQLite SELECT over the Lore transcript store. Call describe_schema " +
+        "first to discover allowed tables, columns, indexes, and SQL recipes before writing predicates. " +
+        "Runs in an isolated child process with query_only=ON, trusted_schema=OFF, an allow-list " +
+        "authorizer (sessions, source_files, messages, messages_fts, and tool_calls_meta only; raw " +
+        "tool_calls, api_keys, and vector tables are blocked), single-statement enforcement, no " +
+        "recursive CTEs, and a 3 s SIGKILL timeout. Results are capped at 50 rows and 16 KB with " +
+        "cells clipped and secrets redacted, reporting explicit moreRows, truncated, and cellsClipped flags.",
+      inputSchema: {
+        sql: z
+          .string()
+          .min(1)
+          .describe(
+            "Single read-only SQLite SELECT (or non-recursive WITH ... SELECT) statement. Call describe_schema first.",
+          ),
+      },
+    },
+    async ({ sql }) => {
+      const targetPath = stores.dbPath ?? stores.withReadStore((db) => storeFilePath(db)) ?? "";
+      const result = await querySql(targetPath, sql);
+      return compactJsonContent(result);
     },
   );
 
