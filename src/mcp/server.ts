@@ -15,7 +15,8 @@ import { getContext } from "../core/retrieval/get-context.js";
 import { getSession } from "../core/retrieval/get-session.js";
 import { listSessions } from "../core/retrieval/list-sessions.js";
 import { timeline } from "../core/retrieval/timeline.js";
-import { elide } from "../core/budget.js";
+import { elide, SEARCH_SNIPPET_CHARS } from "../core/budget.js";
+import { redactSecrets } from "../core/redact.js";
 import { pushRecords } from "../core/ingest/push.js";
 import { readLoreStatus, type LoreStatusEnvelope, type LoreStatusOptions } from "../core/status.js";
 import {
@@ -99,8 +100,9 @@ export function createLoreServer(
         "Search across all indexed agent session transcripts. Default mode is hybrid: keyword (bm25) " +
         "plus meaning (multilingual embeddings) fused, so paraphrases and Vietnamese/English " +
         "cross-language matches surface; falls back to keyword when no vectors exist. " +
-        "Returns matching messages with full provenance (message_id, session_id, timestamp, project, branch, model). " +
-        "Long text is elided; fetch the full message with get_message(full=true).",
+        "Skips system and harness-boilerplate rows by default (authoredOnly=true). " +
+        "Returns FTS5 snippet windows with full provenance (message_id, session_id, timestamp, project, branch, model); " +
+        "fetch the full message with get_message(full=true).",
       inputSchema: {
         query: z.string().describe("Keyword or phrase to search for."),
         project: z.string().optional().describe("Filter to a project path (cwd)."),
@@ -121,6 +123,12 @@ export function createLoreServer(
         since: z.string().optional().describe("Inclusive ISO-8601 lower bound on timestamp."),
         until: z.string().optional().describe("Inclusive ISO-8601 upper bound on timestamp."),
         limit: z.number().int().positive().optional().describe("Max results (default 20)."),
+        authoredOnly: z
+          .boolean()
+          .optional()
+          .describe(
+            "Skip system and harness-boilerplate rows (default true). Pass false to include them.",
+          ),
         mode: z
           .enum(SEARCH_MODES as [string, ...string[]])
           .optional()
@@ -143,6 +151,7 @@ export function createLoreServer(
       since,
       until,
       limit,
+      authoredOnly,
       mode,
     }) => {
       const opts = {
@@ -158,6 +167,7 @@ export function createLoreServer(
         since,
         until,
         limit: limit ?? MAX_RESULTS_IN_RESPONSE,
+        authoredOnly: authoredOnly ?? true,
       };
       const requested = mode as (typeof SEARCH_MODES)[number] | undefined;
       const plan = await planSearch(
@@ -167,7 +177,10 @@ export function createLoreServer(
         () => embedder!(),
       );
       const result = stores.withReadStore((db) => runSearch(db, query, opts, plan));
-      const hits = result.hits.map((hit) => ({ ...hit, text: elide(hit.text, hit.messageId) }));
+      const hits = result.hits.map((hit) => ({
+        ...hit,
+        text: elide(redactSecrets(hit.text).text, hit.messageId, SEARCH_SNIPPET_CHARS),
+      }));
       return jsonContent({ count: hits.length, mode: result.mode, hits });
     },
   );
@@ -301,6 +314,12 @@ export function createLoreServer(
         since: z.string().optional().describe("Inclusive ISO-8601 lower bound on timestamp."),
         until: z.string().optional().describe("Inclusive ISO-8601 upper bound on timestamp."),
         limit: z.number().int().positive().optional().describe("Max results (default 20)."),
+        authoredOnly: z
+          .boolean()
+          .optional()
+          .describe(
+            "Skip system and harness-boilerplate rows (default true). Pass false to include them.",
+          ),
       },
     },
     async ({
@@ -317,6 +336,7 @@ export function createLoreServer(
       since,
       until,
       limit,
+      authoredOnly,
     }) => {
       const hits = stores
         .withReadStore((db) =>
@@ -333,9 +353,13 @@ export function createLoreServer(
             since,
             until,
             limit: limit ?? MAX_RESULTS_IN_RESPONSE,
+            authoredOnly: authoredOnly ?? true,
           }),
         )
-        .map((hit) => ({ ...hit, text: elide(hit.text, hit.messageId) }));
+        .map((hit) => ({
+          ...hit,
+          text: elide(redactSecrets(hit.text).text, hit.messageId, SEARCH_SNIPPET_CHARS),
+        }));
       return jsonContent({ count: hits.length, hits });
     },
   );

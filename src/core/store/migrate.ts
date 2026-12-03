@@ -5,7 +5,7 @@ import { contentHash } from "./content-hash.js";
  * The schema version this build of lore expects. A fresh store created by
  * `initSchema` is at version 1. Bump this whenever you append a migration step.
  */
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 export class StoreSchemaTooNewError extends Error {
   constructor(
@@ -102,6 +102,42 @@ const MIGRATIONS: { to: number; up: (db: DatabaseType.Database) => void }[] = [
           DELETE FROM message_vectors WHERE message_id = old.message_id;
         END;
       `),
+  },
+  {
+    // Vietnamese diacritic folding: rebuild messages_fts with remove_diacritics 2
+    // so stacked Vietnamese diacritics (e.g. "hệ thống" -> "he thong") match
+    // unaccented queries. Single transaction; skips rebuild on fresh stores that
+    // already received the new tokenizer from initSchema.
+    to: 7,
+    up: (db) => {
+      const existing = db
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages_fts'")
+        .get() as { sql: string } | undefined;
+      if (existing?.sql.includes("remove_diacritics 2")) return;
+      db.exec(`
+        DROP TRIGGER IF EXISTS messages_ai;
+        DROP TRIGGER IF EXISTS messages_ad;
+        DROP TRIGGER IF EXISTS messages_au;
+        DROP TABLE IF EXISTS messages_fts;
+        CREATE VIRTUAL TABLE messages_fts USING fts5(
+          text,
+          content='messages',
+          content_rowid='rowid',
+          tokenize="unicode61 remove_diacritics 2 tokenchars '_-.'"
+        );
+        INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
+        CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN
+          INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
+        END;
+        CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
+          INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+        END;
+        CREATE TRIGGER messages_au AFTER UPDATE OF text ON messages BEGIN
+          INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+          INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
+        END;
+      `);
+    },
   },
 ];
 

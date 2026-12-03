@@ -5,6 +5,8 @@
  */
 
 export const DEFAULT_SNIPPET_CHARS = 2000;
+/** Tighter char cap for search hit windows (FTS5 snippet() or semantic preview). */
+export const SEARCH_SNIPPET_CHARS = 500;
 
 export function elisionMarker(elidedChars: number, messageId: string): string {
   return `…[${elidedChars} chars elided — fetch full via get_message(message_id="${messageId}", full=true)]`;

@@ -10,7 +10,7 @@ export interface BackfillOptions {
   maxTextChars?: number;
   /** Emit a progress log line every N files processed. Default 100. */
   progressEvery?: number;
-  /** Opt-in secret redaction over text/tool payloads. Off by default. */
+  /** Secret redaction over text/tool payloads. On by default; pass `false` to opt out. */
   redact?: boolean;
   /** Source adapter for discovery + parsing. Defaults to the Claude Code adapter. */
   adapter?: SourceAdapter;

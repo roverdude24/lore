@@ -49,7 +49,7 @@ const FIXTURE_BATCH = {
       model: null,
       agent: null,
       skill: null,
-      text: "alamo fixture one",
+      text: "alamo fixture one with enough authored content for parity search checks",
       textTruncated: false,
     },
     {
@@ -66,7 +66,7 @@ const FIXTURE_BATCH = {
       model: "claude-opus-4-8",
       agent: null,
       skill: null,
-      text: "alamo fixture two",
+      text: "alamo fixture two with enough authored content for parity search checks",
       textTruncated: false,
     },
   ],
@@ -256,8 +256,9 @@ describe("CLI ⇄ MCP envelope parity", () => {
   });
 
   it("search_memory: `lore search --json` == search_memory", async () => {
-    const cli = await cliJson(["search", "alamo", "--json"]);
+    const cli = (await cliJson(["search", "alamo", "--json"])) as { count: number };
     const mcp = await mcpJson("search_memory", { query: "alamo" });
+    expect(cli.count).toBe(2);
     expect(cli).toEqual(mcp);
   });
 

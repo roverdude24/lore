@@ -19,9 +19,8 @@ export interface IndexFileOptions {
   sessionId?: string;
   maxTextChars?: number;
   /**
-   * Opt-in secret redaction. Off by default (local-only store keeps everything
-   * verbatim). When true, message text and tool payloads pass through the
-   * credential redactor before they're stored or indexed.
+   * Secret redaction over message text and tool payloads. On by default —
+   * pass `redact: false` to store transcripts verbatim.
    */
   redact?: boolean;
   /** Source adapter that knows how to ingest this harness's files. Defaults to Claude Code. */

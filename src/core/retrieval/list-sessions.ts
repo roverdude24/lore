@@ -35,50 +35,44 @@ interface SummaryRow {
 }
 
 /**
- * Roll up sessions into one row each, aggregated directly from messages so the
- * counts and time bounds can never drift from the indexed content. `source` is
- * joined from the file table (a file-level attribute), and is filterable so a
- * caller can scope to one harness namespace.
+ * List sessions from the pre-aggregated `sessions` rollup table (maintained by
+ * `recomputeSession` on every write/delete), avoiding a full `messages GROUP BY`
+ * scan on multi-GB stores. Excludes empty/forgotten sessions (`message_count = 0`).
  */
 export function listSessions(db: Store, opts: ListSessionsOptions = {}): SessionSummary[] {
   const limit = clampLimit(opts.limit, DEFAULT_LIMIT, MAX_RESULTS);
 
-  const where: string[] = [];
+  const where: string[] = ["message_count > 0"];
   const params: (string | number)[] = [];
   if (typeof opts.project === "string") {
-    where.push("m.project = ?");
+    where.push("project = ?");
     params.push(opts.project);
   }
   if (typeof opts.source === "string") {
-    where.push("sf.source = ?");
+    where.push("source = ?");
     params.push(opts.source);
   }
-
-  const having: string[] = [];
   if (typeof opts.since === "string") {
-    having.push("MAX(m.timestamp) >= ?");
+    where.push("last_timestamp >= ?");
     params.push(opts.since);
   }
   if (typeof opts.until === "string") {
-    having.push("MAX(m.timestamp) <= ?");
+    where.push("last_timestamp <= ?");
     params.push(opts.until);
   }
   params.push(limit);
 
   const rows = db
     .prepare(
-      `SELECT m.session_id AS session_id,
-              MIN(sf.source) AS source,
-              MIN(m.project) AS project,
-              MIN(m.branch) AS branch,
-              MIN(m.timestamp) AS first_timestamp,
-              MAX(m.timestamp) AS last_timestamp,
-              COUNT(*) AS message_count
-         FROM messages m
-         LEFT JOIN source_files sf ON sf.source_file_id = m.source_file_id
-        ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-        GROUP BY m.session_id
-        ${having.length ? `HAVING ${having.join(" AND ")}` : ""}
+      `SELECT session_id,
+              source,
+              project,
+              branch,
+              first_timestamp,
+              last_timestamp,
+              message_count
+         FROM sessions
+        WHERE ${where.join(" AND ")}
         ORDER BY last_timestamp DESC
         LIMIT ?`,
     )

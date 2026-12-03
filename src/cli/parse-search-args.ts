@@ -46,7 +46,7 @@ export interface ParsedSessionsArgs {
  * for the query, so a typo'd flag can't silently become the search term.
  */
 export function parseSearchArgs(rest: string[]): ParsedSearchArgs {
-  const opts: SearchOptions = {};
+  const opts: SearchOptions = { authoredOnly: true };
   let query: string | undefined;
   let json = false;
   let relevant = false;
@@ -61,6 +61,10 @@ export function parseSearchArgs(rest: string[]): ParsedSearchArgs {
     }
     if (arg === "--relevant") {
       relevant = true;
+      continue;
+    }
+    if (arg === "--no-authored-only") {
+      opts.authoredOnly = false;
       continue;
     }
     if (arg.startsWith("--")) {

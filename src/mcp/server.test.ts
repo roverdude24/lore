@@ -122,7 +122,7 @@ describe("lore MCP server", () => {
             model: null,
             agent: null,
             skill: null,
-            text: "pushed over the wire from codex",
+            text: "pushed over the wire from codex with enough authored detail to be indexed",
             textTruncated: false,
           },
         ],
@@ -144,7 +144,13 @@ describe("lore MCP server", () => {
 
   it("search_memory returns a hit with provenance over stdio contract", async () => {
     const client = await connectedClient((db) => {
-      upsertMessage(db, msg({ messageId: "m1", text: "remember the alamo" }));
+      upsertMessage(
+        db,
+        msg({
+          messageId: "m1",
+          text: "remember the alamo decision and the full rationale for keeping this contract",
+        }),
+      );
     });
     const result = await client.callTool({ name: "search_memory", arguments: { query: "alamo" } });
     const payload = JSON.parse(firstText(result as never)) as {
@@ -162,7 +168,13 @@ describe("lore MCP server", () => {
     const path = join(dir, "lore.db");
     try {
       const db = openStore(path);
-      upsertMessage(db, msg({ messageId: "m-newer", text: "remember newer alamo" }));
+      upsertMessage(
+        db,
+        msg({
+          messageId: "m-newer",
+          text: "remember newer alamo decision recorded by a future version of lore",
+        }),
+      );
       db.pragma(`user_version = ${SCHEMA_VERSION + 1}`);
       db.close();
 
@@ -292,11 +304,23 @@ describe("lore MCP server", () => {
     const client = await connectedClient((db) => {
       upsertMessage(
         db,
-        msg({ messageId: "m1", uuid: "u1", seq: 0, text: "alamo here", project: "/a" }),
+        msg({
+          messageId: "m1",
+          uuid: "u1",
+          seq: 0,
+          text: "alamo notes for repository alpha with detailed context for retrieval",
+          project: "/a",
+        }),
       );
       upsertMessage(
         db,
-        msg({ messageId: "m2", uuid: "u2", seq: 1, text: "alamo there", project: "/b" }),
+        msg({
+          messageId: "m2",
+          uuid: "u2",
+          seq: 1,
+          text: "alamo notes for repository beta with detailed context for retrieval",
+          project: "/b",
+        }),
       );
     });
     const result = await client.callTool({
@@ -349,7 +373,13 @@ describe("lore MCP server", () => {
 
   it("find_relevant returns ranked hits over the wire", async () => {
     const client = await connectedClient((db) => {
-      upsertMessage(db, msg({ messageId: "m1", text: "alamo remembered" }));
+      upsertMessage(
+        db,
+        msg({
+          messageId: "m1",
+          text: "alamo remembered with full authored context for relevance ranking",
+        }),
+      );
     });
     const result = await client.callTool({
       name: "find_relevant",
@@ -361,5 +391,55 @@ describe("lore MCP server", () => {
     };
     expect(payload.count).toBe(1);
     expect(payload.hits[0]?.messageId).toBe("m1");
+  });
+
+  it("search_memory defaults to authoredOnly=true and allows opting into system/boilerplate rows", async () => {
+    const client = await connectedClient((db) => {
+      upsertMessage(
+        db,
+        msg({
+          messageId: "m-authored",
+          uuid: "u1",
+          seq: 0,
+          role: "user",
+          text: "authored discussion about the alamo migration strategy and rollback plan",
+        }),
+      );
+      upsertMessage(
+        db,
+        msg({
+          messageId: "m-system",
+          uuid: "u2",
+          seq: 1,
+          role: "system",
+          text: "system prompt scaffolding mentioning the alamo migration strategy",
+        }),
+      );
+      upsertMessage(
+        db,
+        msg({
+          messageId: "m-boiler",
+          uuid: "u3",
+          seq: 2,
+          role: "user",
+          text: "<system-reminder>alamo boilerplate injected reminder</system-reminder>",
+        }),
+      );
+    });
+
+    const def = await client.callTool({ name: "search_memory", arguments: { query: "alamo" } });
+    const defPayload = JSON.parse(firstText(def as never)) as { hits: { messageId: string }[] };
+    expect(defPayload.hits.map((h) => h.messageId)).toEqual(["m-authored"]);
+
+    const all = await client.callTool({
+      name: "search_memory",
+      arguments: { query: "alamo", authoredOnly: false },
+    });
+    const allPayload = JSON.parse(firstText(all as never)) as { hits: { messageId: string }[] };
+    expect(allPayload.hits.map((h) => h.messageId).sort()).toEqual([
+      "m-authored",
+      "m-boiler",
+      "m-system",
+    ]);
   });
 });

@@ -67,6 +67,13 @@ describe("parseSearchArgs", () => {
   it("defaults relevant to false when the flag is absent", () => {
     expect(parseSearchArgs(["alamo"]).relevant).toBe(false);
   });
+
+  it("defaults authoredOnly to true and disables it with --no-authored-only", () => {
+    expect(parseSearchArgs(["alamo"]).opts.authoredOnly).toBe(true);
+    const parsed = parseSearchArgs(["alamo", "--no-authored-only"]);
+    expect(parsed.query).toBe("alamo");
+    expect(parsed.opts.authoredOnly).toBe(false);
+  });
 });
 
 describe("parseSessionsArgs", () => {

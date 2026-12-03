@@ -7,7 +7,7 @@ import { Readable } from "node:stream";
 import { runCli } from "./lore.js";
 import { openStore } from "../core/store/open-store.js";
 import { SCHEMA_VERSION } from "../core/store/migrate.js";
-import { upsertSourceFile } from "../core/store/upsert.js";
+import { upsertMessage, upsertSession, upsertSourceFile } from "../core/store/upsert.js";
 import { searchMemory } from "../core/search/search-memory.js";
 import { listTombstones } from "../core/store/tombstones.js";
 import { pushRecords } from "../core/ingest/push.js";
@@ -457,10 +457,23 @@ describe("lore CLI", () => {
       resumeToken: null,
       indexedAt: "2026-05-10T00:00:00.000Z",
     });
-    db.prepare(
-      `INSERT INTO messages (message_id, source_file_id, session_id, uuid, seq, role, timestamp, project, branch, text, text_truncated)
-       VALUES ('m1', 'sf-1', 'sess-search', 'u1', 0, 'user', '2026-05-10T00:00:00.000Z', '/repo', 'main', 'cli alamo keyword', 0)`,
-    ).run();
+    upsertMessage(db, {
+      messageId: "m1",
+      sourceFileId: "sf-1",
+      sessionId: "sess-search",
+      uuid: "u1",
+      parentUuid: null,
+      seq: 0,
+      role: "user",
+      timestamp: "2026-05-10T00:00:00.000Z",
+      project: "/repo",
+      branch: "main",
+      model: null,
+      agent: null,
+      skill: null,
+      text: "cli alamo keyword with full authored message body for search verification",
+      textTruncated: false,
+    });
     db.close();
 
     const writes: string[] = [];
@@ -494,10 +507,23 @@ describe("lore CLI", () => {
       resumeToken: null,
       indexedAt: "2026-05-10T00:00:00.000Z",
     });
-    db.prepare(
-      `INSERT INTO messages (message_id, source_file_id, session_id, uuid, seq, role, timestamp, project, branch, text, text_truncated)
-       VALUES ('m-newer-read', 'sf-newer-read', 'sess-newer-read', 'u1', 0, 'user', '2026-05-10T00:00:00.000Z', '/repo', 'main', 'newer readable alamo keyword', 0)`,
-    ).run();
+    upsertMessage(db, {
+      messageId: "m-newer-read",
+      sourceFileId: "sf-newer-read",
+      sessionId: "sess-newer-read",
+      uuid: "u1",
+      parentUuid: null,
+      seq: 0,
+      role: "user",
+      timestamp: "2026-05-10T00:00:00.000Z",
+      project: "/repo",
+      branch: "main",
+      model: null,
+      agent: null,
+      skill: null,
+      text: "newer readable alamo keyword stored by a newer compatible lore version",
+      textTruncated: false,
+    });
     db.pragma(`user_version = ${SCHEMA_VERSION + 1}`);
     db.close();
 
@@ -549,12 +575,40 @@ describe("lore CLI", () => {
 
   it("`search <query> --session` narrows results through the CLI", async () => {
     const db = openStore(dbPath);
-    db.prepare(
-      `INSERT INTO messages (message_id, source_file_id, session_id, uuid, seq, role, timestamp, project, branch, text, text_truncated)
-       VALUES
-       ('m1', 'sf-1', 'sess-a', 'u1', 0, 'user', '2026-05-10T00:00:00.000Z', '/repo', 'main', 'cli alamo keyword a', 0),
-       ('m2', 'sf-2', 'sess-b', 'u2', 0, 'user', '2026-05-10T00:01:00.000Z', '/repo', 'main', 'cli alamo keyword b', 0)`,
-    ).run();
+    upsertMessage(db, {
+      messageId: "m1",
+      sourceFileId: "sf-1",
+      sessionId: "sess-a",
+      uuid: "u1",
+      parentUuid: null,
+      seq: 0,
+      role: "user",
+      timestamp: "2026-05-10T00:00:00.000Z",
+      project: "/repo",
+      branch: "main",
+      model: null,
+      agent: null,
+      skill: null,
+      text: "cli alamo keyword alpha in session a with authored content length",
+      textTruncated: false,
+    });
+    upsertMessage(db, {
+      messageId: "m2",
+      sourceFileId: "sf-2",
+      sessionId: "sess-b",
+      uuid: "u2",
+      parentUuid: null,
+      seq: 0,
+      role: "user",
+      timestamp: "2026-05-10T00:01:00.000Z",
+      project: "/repo",
+      branch: "main",
+      model: null,
+      agent: null,
+      skill: null,
+      text: "cli alamo keyword beta in session b with authored content length",
+      textTruncated: false,
+    });
     db.close();
 
     const writes: string[] = [];
@@ -569,6 +623,55 @@ describe("lore CLI", () => {
     const parsed = JSON.parse(writes.join(""));
     expect(parsed.count).toBe(1);
     expect(parsed.hits.map((h: { messageId: string }) => h.messageId)).toEqual(["m2"]);
+  });
+
+  it("`search` skips system/boilerplate rows by default and includes them with --no-authored-only", async () => {
+    const db = openStore(dbPath);
+    upsertMessage(db, {
+      messageId: "m-auth",
+      sourceFileId: "sf-1",
+      sessionId: "sess-a",
+      uuid: "u1",
+      parentUuid: null,
+      seq: 0,
+      role: "user",
+      timestamp: "2026-05-10T00:00:00.000Z",
+      project: "/repo",
+      branch: "main",
+      model: null,
+      agent: null,
+      skill: null,
+      text: "authored discussion about alamo rollback steps and verification gates",
+      textTruncated: false,
+    });
+    upsertMessage(db, {
+      messageId: "m-sys",
+      sourceFileId: "sf-1",
+      sessionId: "sess-a",
+      uuid: "u2",
+      parentUuid: null,
+      seq: 1,
+      role: "system",
+      timestamp: "2026-05-10T00:00:01.000Z",
+      project: "/repo",
+      branch: "main",
+      model: null,
+      agent: null,
+      skill: null,
+      text: "system scaffolding prompt mentioning alamo rollback steps internally",
+      textTruncated: false,
+    });
+    db.close();
+
+    const def = await runCaptured(["search", "alamo", "--json"]);
+    expect(def.code).toBe(0);
+    const defParsed = JSON.parse(def.stdout) as { hits: { messageId: string }[] };
+    expect(defParsed.hits.map((h) => h.messageId)).toEqual(["m-auth"]);
+
+    const all = await runCaptured(["search", "alamo", "--no-authored-only", "--json"]);
+    expect(all.code).toBe(0);
+    const allParsed = JSON.parse(all.stdout) as { hits: { messageId: string }[] };
+    expect(allParsed.hits.map((h) => h.messageId).sort()).toEqual(["m-auth", "m-sys"]);
   });
 
   it("`search` returns non-zero when no query is given", async () => {
@@ -628,10 +731,15 @@ describe("lore CLI", () => {
 
   it("`sessions` lists session rollups from the store", async () => {
     const db = openStore(dbPath);
-    db.prepare(
-      `INSERT INTO messages (message_id, source_file_id, session_id, uuid, seq, role, timestamp, project, branch, text, text_truncated)
-       VALUES ('m1', 'sf-1', 'sess-roll', 'u1', 0, 'user', '2026-05-10T00:00:00.000Z', '/repo', 'main', 'hello', 0)`,
-    ).run();
+    upsertSession(db, {
+      sessionId: "sess-roll",
+      source: "claude-code",
+      project: "/repo",
+      branch: "main",
+      firstTimestamp: "2026-05-10T00:00:00.000Z",
+      lastTimestamp: "2026-05-10T00:00:00.000Z",
+      messageCount: 1,
+    });
     db.close();
 
     const writes: string[] = [];
@@ -650,13 +758,33 @@ describe("lore CLI", () => {
 
   it("`sessions --project --limit` filters and limits through the CLI", async () => {
     const db = openStore(dbPath);
-    db.prepare(
-      `INSERT INTO messages (message_id, source_file_id, session_id, uuid, seq, role, timestamp, project, branch, text, text_truncated)
-       VALUES
-       ('m1', 'sf-1', 'sess-a', 'u1', 0, 'user', '2026-05-10T00:00:00.000Z', '/repo-a', 'main', 'hello', 0),
-       ('m2', 'sf-2', 'sess-b', 'u2', 0, 'user', '2026-05-10T00:01:00.000Z', '/repo-a', 'main', 'hello', 0),
-       ('m3', 'sf-3', 'sess-c', 'u3', 0, 'user', '2026-05-10T00:02:00.000Z', '/repo-b', 'main', 'hello', 0)`,
-    ).run();
+    upsertSession(db, {
+      sessionId: "sess-a",
+      source: "claude-code",
+      project: "/repo-a",
+      branch: "main",
+      firstTimestamp: "2026-05-10T00:00:00.000Z",
+      lastTimestamp: "2026-05-10T00:00:00.000Z",
+      messageCount: 1,
+    });
+    upsertSession(db, {
+      sessionId: "sess-b",
+      source: "claude-code",
+      project: "/repo-a",
+      branch: "main",
+      firstTimestamp: "2026-05-10T00:01:00.000Z",
+      lastTimestamp: "2026-05-10T00:01:00.000Z",
+      messageCount: 1,
+    });
+    upsertSession(db, {
+      sessionId: "sess-c",
+      source: "claude-code",
+      project: "/repo-b",
+      branch: "main",
+      firstTimestamp: "2026-05-10T00:02:00.000Z",
+      lastTimestamp: "2026-05-10T00:02:00.000Z",
+      messageCount: 1,
+    });
     db.close();
 
     const writes: string[] = [];
@@ -1134,14 +1262,40 @@ describe("lore CLI", () => {
   it("`search --relevant` reranks so a fresh memory beats an older equal-keyword one", async () => {
     const db = openStore(dbPath);
     const recent = new Date().toISOString();
-    db.prepare(
-      `INSERT INTO messages (message_id, source_file_id, session_id, uuid, seq, role, timestamp, project, branch, text, text_truncated)
-       VALUES ('old', 'sf-1', 'sess-rel', 'u0', 0, 'user', '2020-01-01T00:00:00.000Z', '/repo', 'main', 'alamo battle history', 0)`,
-    ).run();
-    db.prepare(
-      `INSERT INTO messages (message_id, source_file_id, session_id, uuid, seq, role, timestamp, project, branch, text, text_truncated)
-       VALUES ('new', 'sf-1', 'sess-rel', 'u1', 1, 'user', ?, '/repo', 'main', 'alamo recent note', 0)`,
-    ).run(recent);
+    upsertMessage(db, {
+      messageId: "old",
+      sourceFileId: "sf-1",
+      sessionId: "sess-rel",
+      uuid: "u0",
+      parentUuid: null,
+      seq: 0,
+      role: "user",
+      timestamp: "2020-01-01T00:00:00.000Z",
+      project: "/repo",
+      branch: "main",
+      model: null,
+      agent: null,
+      skill: null,
+      text: "alamo battle history with full authored context from an older session",
+      textTruncated: false,
+    });
+    upsertMessage(db, {
+      messageId: "new",
+      sourceFileId: "sf-1",
+      sessionId: "sess-rel",
+      uuid: "u1",
+      parentUuid: null,
+      seq: 1,
+      role: "user",
+      timestamp: recent,
+      project: "/repo",
+      branch: "main",
+      model: null,
+      agent: null,
+      skill: null,
+      text: "alamo recent note with full authored context from the current session",
+      textTruncated: false,
+    });
     db.close();
 
     const writes: string[] = [];

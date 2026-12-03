@@ -102,4 +102,60 @@ describe("schema migrations", () => {
     expect(real.hash).not.toBe("stale-hash-real");
     db.close();
   });
+
+  it("rebuilds messages_fts with remove_diacritics 2 in migration 7 so unaccented Vietnamese matches", () => {
+    const db = new Database(":memory:");
+    initSchema(db);
+    // Simulate a v6 store with the old remove_diacritics=1 tokenizer.
+    db.exec(`
+      DROP TABLE messages_fts;
+      CREATE VIRTUAL TABLE messages_fts USING fts5(
+        text,
+        content='messages',
+        content_rowid='rowid',
+        tokenize="unicode61 tokenchars '_-.'"
+      );
+      ALTER TABLE messages ADD COLUMN content_hash TEXT;
+    `);
+    db.pragma("user_version = 6");
+    db.prepare(
+      `INSERT INTO messages (message_id, source_file_id, session_id, uuid, parent_uuid,
+         seq, role, timestamp, text, text_truncated)
+       VALUES (?, 'sf', 'sess', ?, NULL, ?, 'user', NULL, ?, 0)`,
+    ).run("m-vn", "u1", 0, "Hệ thống đã kết nối tiếng Việt vào chủ nhật");
+
+    // Pre-migration: stacked Vietnamese diacritics fail to match unaccented query.
+    const before = db
+      .prepare('SELECT rowid FROM messages_fts WHERE messages_fts MATCH \'"he" "thong"\'')
+      .all();
+    expect(before).toHaveLength(0);
+
+    runMigrations(db);
+
+    expect(getSchemaVersion(db)).toBe(SCHEMA_VERSION);
+    const ftsDef = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages_fts'")
+      .get() as { sql: string };
+    expect(ftsDef.sql).toContain("remove_diacritics 2");
+
+    // Post-migration: unaccented queries find stacked Vietnamese diacritics.
+    for (const q of ['"he" "thong"', '"ket" "noi"', '"tieng" "viet"', '"chu" "nhat"']) {
+      const hits = db.prepare("SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?").all(q);
+      expect(hits).toHaveLength(1);
+    }
+
+    // Triggers remain active after the rebuild.
+    db.prepare(
+      `INSERT INTO messages (message_id, source_file_id, session_id, uuid, parent_uuid,
+         seq, role, timestamp, text, text_truncated)
+       VALUES ('m-vn2', 'sf', 'sess', 'u2', NULL, 1, 'user', NULL, 'Vui lòng đăng nhập', 0)`,
+    ).run();
+    const afterInsert = db
+      .prepare(
+        'SELECT rowid FROM messages_fts WHERE messages_fts MATCH \'("dang" OR "đang") AND "nhap"\'',
+      )
+      .all();
+    expect(afterInsert).toHaveLength(1);
+    db.close();
+  });
 });

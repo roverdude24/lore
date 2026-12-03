@@ -40,7 +40,8 @@ import {
   type LoreStatusEnvelope,
   type LoreStatusOptions,
 } from "../core/status.js";
-import { elide } from "../core/budget.js";
+import { elide, SEARCH_SNIPPET_CHARS } from "../core/budget.js";
+import { redactSecrets } from "../core/redact.js";
 import { parseSearchArgs, parseSessionsArgs } from "./parse-search-args.js";
 import {
   parseGetArgs,
@@ -102,13 +103,14 @@ Usage:
   lore status [filters] [--json]
                                      Read-only store health/status. Filters:
                                      --source --project --since --until
-  lore search <query> [filters] [--mode keyword|semantic|hybrid] [--relevant] [--json]
+  lore search <query> [filters] [--mode keyword|semantic|hybrid] [--relevant] [--no-authored-only] [--json]
                                      Search the store WITHOUT the MCP server. Default mode is
                                      hybrid (keyword + meaning, fused) once \`lore embed\` has
-                                     run, else keyword. Filters: --project --branch --session
-                                     --source --agent --skill --tool --role --model --since
-                                     --until --limit. --relevant blends keyword strength with
-                                     recency (keyword only).
+                                     run, else keyword. Skips system/boilerplate rows by default
+                                     (--no-authored-only includes them). Filters: --project
+                                     --branch --session --source --agent --skill --tool --role
+                                     --model --since --until --limit. --relevant blends keyword
+                                     strength with recency (keyword only).
   lore embed [--limit N]           Embed user/assistant messages that lack a vector
                                      (newest first) for semantic/hybrid search. Incremental;
                                      run after indexing. Model: LORE_EMBED_MODEL
@@ -447,7 +449,10 @@ export async function runCli(argv: string[]): Promise<number> {
                 () => loadEmbedder(dbPath),
               ),
             );
-        const hits = result.hits.map((hit) => ({ ...hit, text: elide(hit.text, hit.messageId) }));
+        const hits = result.hits.map((hit) => ({
+          ...hit,
+          text: elide(redactSecrets(hit.text).text, hit.messageId, SEARCH_SNIPPET_CHARS),
+        }));
         process.stdout.write(renderSearchResults(hits, json, result.mode));
         return 0;
       } catch {

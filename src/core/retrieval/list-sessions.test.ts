@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { openStore, type Store } from "../store/open-store.js";
-import { upsertMessage, upsertSourceFile } from "../store/upsert.js";
+import { upsertMessage, upsertSession, upsertSourceFile } from "../store/upsert.js";
+import { recomputeSession } from "../store/recompute-session.js";
 import { listSessions } from "./list-sessions.js";
 import { MAX_RESULTS } from "../limits.js";
 import type { MessageRecord, SourceFileRecord } from "../records.js";
@@ -46,11 +47,12 @@ function freshStore(): Store {
 }
 
 describe("listSessions", () => {
-  it("rolls up one row per session with counts and timestamp bounds, most-recent first", () => {
+  it("reads rollups from the sessions table with counts and bounds, most-recent first", () => {
     const db = freshStore();
     // Session A: two messages, older.
     upsertMessage(db, msg({ messageId: "a0", seq: 0, timestamp: "2026-05-01T00:00:00.000Z" }));
     upsertMessage(db, msg({ messageId: "a1", seq: 1, timestamp: "2026-05-01T00:05:00.000Z" }));
+    recomputeSession(db, "sess-1");
     // Session B: one message, newer.
     upsertMessage(
       db,
@@ -63,6 +65,7 @@ describe("listSessions", () => {
         project: "/other",
       }),
     );
+    recomputeSession(db, "sess-2");
 
     const rows = listSessions(db);
     expect(rows.map((r) => r.sessionId)).toEqual(["sess-2", "sess-1"]);
@@ -73,9 +76,37 @@ describe("listSessions", () => {
     expect(a?.project).toBe("/repo");
   });
 
+  it("queries the sessions table directly without scanning messages and omits empty sessions", () => {
+    const db = freshStore();
+    // Populate sessions directly with zero rows in messages to prove messages is not read.
+    upsertSession(db, {
+      sessionId: "sess-direct",
+      source: "codex",
+      project: "/repo",
+      branch: "main",
+      firstTimestamp: "2026-05-01T00:00:00.000Z",
+      lastTimestamp: "2026-05-02T00:00:00.000Z",
+      messageCount: 4,
+    });
+    upsertSession(db, {
+      sessionId: "sess-forgotten",
+      source: "codex",
+      project: "/repo",
+      branch: "main",
+      firstTimestamp: null,
+      lastTimestamp: null,
+      messageCount: 0,
+    });
+
+    const rows = listSessions(db);
+    expect(rows.map((r) => r.sessionId)).toEqual(["sess-direct"]);
+    expect(rows[0]?.messageCount).toBe(4);
+  });
+
   it("filters by project", () => {
     const db = freshStore();
     upsertMessage(db, msg({ messageId: "a0", seq: 0, timestamp: "2026-05-01T00:00:00.000Z" }));
+    recomputeSession(db, "sess-1");
     upsertMessage(
       db,
       msg({
@@ -87,10 +118,11 @@ describe("listSessions", () => {
         project: "/other",
       }),
     );
+    recomputeSession(db, "sess-2");
     expect(listSessions(db, { project: "/other" }).map((r) => r.sessionId)).toEqual(["sess-2"]);
   });
 
-  it("filters by source namespace via the file join", () => {
+  it("filters by source namespace", () => {
     const db = freshStore();
     upsertSourceFile(
       db,
@@ -101,6 +133,7 @@ describe("listSessions", () => {
       sourceFile({ sourceFileId: "sf-2", sessionId: "sess-2", source: "codex" }),
     );
     upsertMessage(db, msg({ messageId: "a0", seq: 0, timestamp: "2026-05-01T00:00:00.000Z" }));
+    recomputeSession(db, "sess-1");
     upsertMessage(
       db,
       msg({
@@ -111,6 +144,7 @@ describe("listSessions", () => {
         sourceFileId: "sf-2",
       }),
     );
+    recomputeSession(db, "sess-2");
 
     const codex = listSessions(db, { source: "codex" });
     expect(codex.map((r) => r.sessionId)).toEqual(["sess-2"]);
@@ -120,6 +154,7 @@ describe("listSessions", () => {
   it("filters by since/until on a session's last activity", () => {
     const db = freshStore();
     upsertMessage(db, msg({ messageId: "a0", seq: 0, timestamp: "2026-05-01T00:00:00.000Z" }));
+    recomputeSession(db, "sess-1");
     upsertMessage(
       db,
       msg({
@@ -130,6 +165,7 @@ describe("listSessions", () => {
         sourceFileId: "sf-2",
       }),
     );
+    recomputeSession(db, "sess-2");
     expect(listSessions(db, { since: "2026-05-15T00:00:00.000Z" }).map((r) => r.sessionId)).toEqual(
       ["sess-2"],
     );
@@ -141,16 +177,15 @@ describe("listSessions", () => {
   it("hard-caps an oversized limit at MAX_RESULTS", () => {
     const db = freshStore();
     for (let i = 0; i < MAX_RESULTS + 10; i++) {
-      upsertMessage(
-        db,
-        msg({
-          messageId: `s${i}`,
-          seq: 0,
-          timestamp: `2026-05-01T00:00:00.000Z`,
-          sessionId: `sess-${i}`,
-          sourceFileId: `sf-${i}`,
-        }),
-      );
+      upsertSession(db, {
+        sessionId: `sess-${i}`,
+        source: "claude-code",
+        project: "/repo",
+        branch: "main",
+        firstTimestamp: "2026-05-01T00:00:00.000Z",
+        lastTimestamp: "2026-05-01T00:00:00.000Z",
+        messageCount: 1,
+      });
     }
     expect(listSessions(db, { limit: 100_000 })).toHaveLength(MAX_RESULTS);
   });

@@ -22,7 +22,7 @@ describe("sanitizeFtsQuery", () => {
 
   it("collapses arbitrary whitespace between terms", () => {
     expect(sanitizeFtsQuery("  alpha   beta\tgamma\n delta ")).toBe(
-      '"alpha" "beta" "gamma" "delta"',
+      '"alpha" AND "beta" AND "gamma" AND ("delta" OR "đelta")',
     );
   });
 
@@ -56,5 +56,15 @@ describe("sanitizeFtsQuery", () => {
 
   it("preserves unicode word characters", () => {
     expect(sanitizeFtsQuery("café déjà")).toBe('"café" "déjà"');
+  });
+
+  it("expands unaccented leading-d tokens to also match Vietnamese đ", () => {
+    expect(sanitizeFtsQuery("dang")).toBe('("dang" OR "đang")');
+    expect(sanitizeFtsQuery("dang nhap")).toBe('("dang" OR "đang") AND "nhap"');
+    expect(sanitizeFtsQuery("Dang nhap")).toBe('("Dang" OR "Đang") AND "nhap"');
+    expect(sanitizeFtsQuery("dinh dang")).toBe('("dinh" OR "đinh") AND ("dang" OR "đang")');
+    // Already-stroked or accented words are left alone.
+    expect(sanitizeFtsQuery("đăng nhập")).toBe('"đăng" "nhập"');
+    expect(sanitizeFtsQuery("dự án")).toBe('"dự" "án"');
   });
 });

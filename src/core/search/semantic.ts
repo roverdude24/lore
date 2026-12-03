@@ -240,7 +240,11 @@ export function runSearch(
   }
   const pool = Math.min(Math.max(limit * 3, 50), MAX_RESULTS);
   // Hybrid is recall-oriented: skill bodies and reminders match every query on keywords alone.
-  const keyword = searchMemory(db, query, { ...opts, limit: pool, authoredOnly: true });
+  const keyword = searchMemory(db, query, {
+    ...opts,
+    limit: pool,
+    authoredOnly: opts.authoredOnly ?? true,
+  });
   const semantic = semanticSearch(db, plan.vector, plan.model, opts, pool);
   return { mode: "hybrid", hits: fuseRankings([keyword, semantic], limit) };
 }

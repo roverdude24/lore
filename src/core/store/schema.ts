@@ -98,7 +98,7 @@ export function initSchema(db: DatabaseType.Database): void {
       text,
       content='messages',
       content_rowid='rowid',
-      tokenize="unicode61 tokenchars '_-.'"
+      tokenize="unicode61 remove_diacritics 2 tokenchars '_-.'"
     );
 
     CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN

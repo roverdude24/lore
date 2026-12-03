@@ -318,4 +318,84 @@ describe("searchMemory — dimension filters", () => {
       searchMemory(db, "alamo", { project: "/a", role: "assistant" }).map((h) => h.messageId),
     ).toEqual(["m2"]);
   });
+
+  it("returns focused FTS5 snippet() windows around deep matches instead of long prefixes", () => {
+    const db = freshStore();
+    const filler = Array.from({ length: 400 }, (_, i) => `word${i}`).join(" ");
+    const longText = `${filler} targetneedle calibration value ${filler}`;
+    upsertMessage(db, msg({ messageId: "m-long", text: longText }));
+
+    const hits = searchMemory(db, "targetneedle");
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.text).toContain("targetneedle");
+    expect(hits[0]?.text).toContain("…");
+    expect(hits[0]?.text.length).toBeLessThan(400);
+  });
+
+  it("matches accented Vietnamese from unaccented queries including d/đ expansion", () => {
+    const db = freshStore();
+    upsertMessage(
+      db,
+      msg({
+        messageId: "m-vn-1",
+        text: "Kiểm tra cấu hình hệ thống trước khi triển khai sản phẩm mới.",
+      }),
+    );
+    upsertMessage(
+      db,
+      msg({
+        messageId: "m-vn-2",
+        uuid: "u2",
+        seq: 1,
+        text: "Hướng dẫn đăng nhập vào máy chủ quản trị qua cổng SSH an toàn.",
+      }),
+    );
+
+    expect(searchMemory(db, "he thong").map((h) => h.messageId)).toEqual(["m-vn-1"]);
+    expect(searchMemory(db, "dang nhap").map((h) => h.messageId)).toEqual(["m-vn-2"]);
+    expect(searchMemory(db, "hệ thống").map((h) => h.messageId)).toEqual(["m-vn-1"]);
+    expect(searchMemory(db, "đăng nhập").map((h) => h.messageId)).toEqual(["m-vn-2"]);
+  });
+
+  it("filters out system and boilerplate rows when authoredOnly is true", () => {
+    const db = freshStore();
+    upsertMessage(
+      db,
+      msg({
+        messageId: "m-user",
+        seq: 0,
+        role: "user",
+        text: "We decided to keep the alamo retry budget at three attempts for stability.",
+      }),
+    );
+    upsertMessage(
+      db,
+      msg({
+        messageId: "m-sys",
+        uuid: "u-sys",
+        seq: 1,
+        role: "system",
+        text: "System prompt mentioning the alamo retry budget and internal scaffolding.",
+      }),
+    );
+    upsertMessage(
+      db,
+      msg({
+        messageId: "m-boiler",
+        uuid: "u-boiler",
+        seq: 2,
+        role: "user",
+        text: "<system-reminder>alamo retry budget reminder block injected by harness</system-reminder>",
+      }),
+    );
+
+    expect(searchMemory(db, "alamo", { authoredOnly: true }).map((h) => h.messageId)).toEqual([
+      "m-user",
+    ]);
+    expect(
+      searchMemory(db, "alamo", { authoredOnly: false })
+        .map((h) => h.messageId)
+        .sort(),
+    ).toEqual(["m-boiler", "m-sys", "m-user"]);
+  });
 });

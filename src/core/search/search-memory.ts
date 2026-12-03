@@ -48,6 +48,7 @@ export interface SearchOptions {
  * match every query.
  */
 export const AUTHORED_SQL = `(m.content_hash IS NOT NULL
+  AND m.role != 'system'
   AND m.text NOT LIKE 'The following is the Codex agent history%')`;
 
 const DEFAULT_LIMIT = 20;
@@ -133,7 +134,8 @@ export function searchMemory(db: Store, query: string, opts: SearchOptions = {})
   const rows = db
     .prepare(
       `SELECT m.message_id, m.session_id, m.source_file_id, m.role, m.timestamp,
-              sf.source AS source, m.project, m.branch, m.model, m.agent, m.text, m.text_truncated,
+              sf.source AS source, m.project, m.branch, m.model, m.agent,
+              snippet(messages_fts, 0, '', '', '…', 32) AS text, m.text_truncated,
               -bm25(messages_fts) AS score
          FROM messages_fts
          JOIN messages m ON m.rowid = messages_fts.rowid
