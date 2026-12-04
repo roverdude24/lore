@@ -49,12 +49,39 @@ function decodeArg(value: unknown): unknown {
   }
 }
 
+/** Agent-internal locations (brain artifacts, config, scratch) say nothing about the project. */
+const INTERNAL_PATH = /[\\/](\.gemini|\.t3[\\/]userdata|\.antigravity|AppData[\\/]Local[\\/]Temp)([\\/]|$)|^\/(tmp|private\/tmp|var\/folders)\//i;
+
+/** Deepest folder that contains every path, compared per segment; null when they share no root. */
+export function commonFolder(paths: string[]): string | null {
+  if (paths.length === 0) return null;
+  const win = /^[A-Za-z]:[\\/]/.test(paths[0]!);
+  const split = (p: string) => p.split(win ? /[\\/]/ : /\//).filter((seg, i) => seg !== "" || i === 0);
+  // A file path's last segment is the file, unless every path is the same folder.
+  let common = split(paths[0]!).slice(0, -1);
+  for (const p of paths.slice(1)) {
+    const segs = split(p).slice(0, -1);
+    let i = 0;
+    while (i < common.length && i < segs.length && (win ? common[i]!.toLowerCase() === segs[i]!.toLowerCase() : common[i] === segs[i])) i++;
+    common = common.slice(0, i);
+  }
+  const joined = common.join(win ? "\\" : "/");
+  // A drive or top-level folder ("C:\DEV", "/opt"), or a home folder ("/Users/me", "C:\Users\me") is too broad.
+  const segs = common.filter(Boolean);
+  const underHome = /^(users|home)$/i.test(segs[win ? 1 : 0] ?? "");
+  if (segs.length < (win ? 3 : 2) + (underHome ? 1 : 0)) return null;
+  return win ? joined : joined.startsWith("/") ? joined : `/${joined}`;
+}
+
 /**
  * Antigravity transcripts carry no session cwd. The working directory the agent
  * actually ran commands in (`Cwd` on its first tool call) is the closest observed
- * value; sessions without one keep a null project.
+ * value. Newer transcripts drop `Cwd`; then the deepest folder shared by every
+ * file the agent read or edited (outside its own internal folders) stands in.
+ * Sessions with neither keep a null project.
  */
 export function getAntigravityFileMetadata(rawLines: string[]): FileMetadata {
+  const files: string[] = [];
   for (const line of rawLines) {
     const step = parseStep(line);
     for (const call of step?.tool_calls ?? []) {
@@ -62,9 +89,14 @@ export function getAntigravityFileMetadata(rawLines: string[]): FileMetadata {
       if (typeof cwd === "string" && cwd.length > 0) {
         return { project: cwd, branch: null, model: null, agent: null };
       }
+      for (const key of ["Path", "AbsolutePath", "TargetFile"]) {
+        const value = decodeArg(call?.args?.[key]);
+        if (typeof value === "string" && /^(\/|[A-Za-z]:[\\/])/.test(value) && !INTERNAL_PATH.test(value)) files.push(value);
+      }
     }
   }
-  return {};
+  const project = commonFolder(files);
+  return project ? { project, branch: null, model: null, agent: null } : {};
 }
 
 /**

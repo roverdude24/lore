@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkAdapterConformance } from "../conformance.js";
 import { antigravityAdapter } from "./adapter.js";
-import { getAntigravityFileMetadata, parseAntigravityLine } from "./parse-line.js";
+import { commonFolder, getAntigravityFileMetadata, parseAntigravityLine } from "./parse-line.js";
 
 const steps = [
   {
@@ -93,3 +93,30 @@ describe("antigravity adapter", () => {
     });
   });
 });
+
+describe("antigravity project without Cwd", () => {
+  const step = (name: string, args: Record<string, string>) =>
+    JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", tool_calls: [{ name, args }] });
+
+  it("uses the deepest folder shared by the files it touched, ignoring internal folders", () => {
+    const lines = [
+      step("read_file", { Path: '"/Users/me/.gemini/antigravity/brain/abc/task.md"' }),
+      step("read_file", { Path: '"/Users/me/code/app/src/index.ts"' }),
+      step("edit_file", { Path: '"/Users/me/code/app/src/lib/util.ts"' }),
+      step("read_file", { Path: '"/Users/me/code/app/package.json"' }),
+    ];
+    expect(getAntigravityFileMetadata(lines).project).toBe("/Users/me/code/app");
+  });
+
+  it("handles Windows paths case-insensitively and refuses roots that are too broad", () => {
+    expect(commonFolder(["G:\\DEV\\pulse\\src\\a.ts", "g:\\dev\\pulse\\README.md"])).toBe("G:\\DEV\\pulse");
+    expect(commonFolder(["/Users/me/a.txt", "/opt/b.txt"])).toBeNull();
+    expect(commonFolder(["C:\\Users\\lamvi\\a.txt", "C:\\Users\\lamvi\\b\\c.txt"])).toBeNull();
+  });
+
+  it("still prefers Cwd and stays empty with no usable paths", () => {
+    expect(getAntigravityFileMetadata([step("run_command", { CommandLine: '"ls"', Cwd: '"/repo"' })]).project).toBe("/repo");
+    expect(getAntigravityFileMetadata([step("read_file", { Path: '"/tmp/x/y.txt"' })])).toEqual({});
+  });
+});
+
